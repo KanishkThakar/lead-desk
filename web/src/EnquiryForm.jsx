@@ -23,6 +23,7 @@ export default function EnquiryForm() {
       setForm(empty);
       setSubmissionId(crypto.randomUUID());
     } catch (err) {
+      if (err.status === 409) setSubmissionId(crypto.randomUUID());
       setStatus(err.message);
     } finally {
       setSending(false);
@@ -34,14 +35,14 @@ export default function EnquiryForm() {
       <h1>Contact us</h1>
       <p className="muted">This is the form embedded on client websites.</p>
       <form className="enquiry" onSubmit={submit}>
-        <input placeholder="Name" value={form.name} onChange={update('name')} />
-        <input placeholder="Email" value={form.email} onChange={update('email')} />
-        <input placeholder="Phone (optional)" value={form.phone} onChange={update('phone')} />
-        <select value={form.team} onChange={update('team')}>
+        <input disabled={sending} placeholder="Name" value={form.name} onChange={update('name')} />
+        <input disabled={sending} placeholder="Email" value={form.email} onChange={update('email')} />
+        <input disabled={sending} placeholder="Phone (optional)" value={form.phone} onChange={update('phone')} />
+        <select disabled={sending} value={form.team} onChange={update('team')}>
           <option value="sales">New project</option>
           <option value="accounts">Billing question</option>
         </select>
-        <textarea placeholder="How can we help?" value={form.message} onChange={update('message')} />
+        <textarea disabled={sending} placeholder="How can we help?" value={form.message} onChange={update('message')} />
         <button type="submit" disabled={sending}>Send</button>
       </form>
       {status && <p>{status}</p>}

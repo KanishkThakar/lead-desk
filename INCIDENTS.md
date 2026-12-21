@@ -37,3 +37,9 @@ Two simultaneous requests with the same form ID returned different lead IDs. Bot
 Migration 006 keeps the earliest ID for each key and clears the redundant keys without deleting leads or their notes. The unique index decides which insert wins. Only that request sends mail. A retry returns the existing ID. The form disables Send while waiting. Separate keys and submissions without keys remain independent.
 
 Tests cover concurrent and sequential retries, actual outbox counts and an upgrade with historical duplicates. This prevents duplicate sends for a key. If the provider fails after insertion, a retry won't resend. Reliable delivery would require a durable delivery queue with provider-side deduplication.
+
+## Additional checks
+
+A retry with a changed message returned 200 and discarded the edit. The API now compares the original fields before returning a receipt. A mismatch returns 409. The form keeps the edit, explains the conflict and assigns a fresh key for a deliberate second submission. Fields stay disabled during the request so a late response cannot clear newer edits.
+
+The API also accepted an email consisting of a single @ and threw a TypeError on numeric note text. It now checks for nonempty parts around one @ with no spaces, and checks the note type before trimming. Invalid inputs return 400. The note editor keeps the lead and draft visible after a failed save.

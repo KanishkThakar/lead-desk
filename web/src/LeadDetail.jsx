@@ -13,6 +13,7 @@ export default function LeadDetail({ id, onBack }) {
 
   async function addNote(e) {
     e.preventDefault();
+    setError('');
     try {
       await api(`/leads/${id}/notes`, { method: 'POST', body: { text } });
       setText('');
@@ -22,7 +23,7 @@ export default function LeadDetail({ id, onBack }) {
     }
   }
 
-  if (error) return <p className="error">{error}</p>;
+  if (error && !lead) return <p className="error">{error}</p>;
   if (!lead) return <p>Loading...</p>;
 
   return (
@@ -45,9 +46,10 @@ export default function LeadDetail({ id, onBack }) {
           </li>
         ))}
       </ul>
+      {error && <p role="alert" className="error">{error}</p>}
       <form onSubmit={addNote}>
         <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a note" />
-        <button type="submit">Add note</button>
+        <button type="submit" disabled={!text.trim()}>Add note</button>
       </form>
     </section>
   );

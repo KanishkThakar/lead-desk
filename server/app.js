@@ -35,7 +35,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       typeof name !== 'string' ||
       !name.trim() ||
       typeof email !== 'string' ||
-      !email.includes('@') ||
+      !/^[^\s@]+@[^\s@]+$/.test(email.trim()) ||
       typeof message !== 'string' ||
       !message.trim() ||
       (phone != null && typeof phone !== 'string')
@@ -67,7 +67,13 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       );
 
     if (!result.changes) {
-      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submission_id);
+      const existing = db.prepare(`
+        SELECT id FROM leads WHERE submission_id = ? AND name = ? AND email = ?
+          AND phone IS ? AND message = ? AND team = ?
+      `).get(submission_id, name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam);
+      if (!existing) {
+        return res.status(409).json({ error: 'An earlier version was received. Send again to submit this version separately.' });
+      }
       return res.json(existing);
     }
 
@@ -127,7 +133,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   });
 
   app.post('/api/leads/:id/notes', requireUser, (req, res) => {
-    const text = req.body?.text?.trim();
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!text) return res.status(400).json({ error: 'Note text is required' });
     const lead = visibleLead(req);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
