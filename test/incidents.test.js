@@ -127,3 +127,33 @@ test('existing duplicates keep their rows and notes when the retry index is inst
   assert.equal(db.prepare('SELECT lead_id FROM notes').get().lead_id, 2);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0);
 });
+
+test('a changed enquiry cannot silently reuse an earlier receipt', async (t) => {
+  const { db, request } = await setup(t);
+  const send = (message) => request('/api/leads', {
+    method: 'POST', body: { ...enquiry, message, submission_id: 'receipt' },
+  });
+  assert.equal((await send('First')).status, 201);
+  assert.equal((await send('Edited')).status, 409);
+  assert.equal(db.prepare('SELECT message FROM leads').get().message, 'First');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 1);
+});
+
+test('malformed email addresses produce no receipt or mail', async (t) => {
+  const { db, request } = await setup(t);
+  for (const email of ['@', 'x@@y', 'a b@example.com']) {
+    const result = await request('/api/leads', { method: 'POST', body: { ...enquiry, email } });
+    assert.equal(result.status, 400);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0);
+});
+
+test('invalid note text returns a JSON validation error', async (t) => {
+  const { request } = await setup(t);
+  for (const text of [42, {}, '  ']) {
+    const result = await request('/api/leads/1/notes', { method: 'POST', userId: 1, body: { text } });
+    assert.equal(result.status, 400);
+    assert.ok(result.body.error);
+  }
+});
