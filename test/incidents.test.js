@@ -89,7 +89,7 @@ test('team scope covers list, direct reads and note writes', async (t) => {
 
 test('upgrade from 003 restores missing content and preserves edits', async (t) => {
   const { db, request } = await setup(t);
-  db.exec(`DELETE FROM schema_migrations WHERE name > '003_notes_content.sql';
+  db.exec(`DELETE FROM schema_migrations WHERE name = '004_restore_notes.sql';
  INSERT INTO leads(name,email,message) VALUES ('A','a@b','Hi');
  INSERT INTO notes(lead_id,author_id,body,content) VALUES (1,1,'legacy',NULL),(1,1,'old','edited')`);
   migrate(db);
@@ -109,4 +109,21 @@ test('concurrent retries produce one lead and one thank-you', async (t) => {
   for (const key of ['other', null, null]) assert.equal((await send(key)).status, 201);
   for (const table of ['leads', 'outbox'])
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n, 4);
+});
+
+test('existing duplicates keep their rows and notes when the retry index is installed', async (t) => {
+  const { db, request } = await setup(t);
+  db.exec(`
+    DROP INDEX leads_by_submission;
+    DELETE FROM schema_migrations WHERE name = '006_submission_keys.sql';
+    INSERT INTO leads(name,email,message,submission_id) VALUES
+      ('Ana','ana@example.org','Hello','same'),('Ana','ana@example.org','Hello','same');
+    INSERT INTO notes(lead_id,author_id,body,content) VALUES (2,1,'keep','keep');
+  `);
+  migrate(db);
+  const replay = await request('/api/leads', { method: 'POST', body: { ...enquiry, submission_id: 'same' } });
+  assert.deepEqual(replay, { status: 200, body: { id: 1 } });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 2);
+  assert.equal(db.prepare('SELECT lead_id FROM notes').get().lead_id, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0);
 });

@@ -1,17 +1,13 @@
 import express from 'express';
 import { createMailer } from './lib/mailer.js';
 import { leadScope } from './lib/access.js';
-import { runDigest } from './lib/digest.js';
+import { indiaDay, runDigest } from './lib/digest.js';
 
 const TEAMS = ['sales', 'accounts'];
 
 export function createApp({ db, mailer = createMailer(db), clock = () => new Date() } = {}) {
   const app = express();
   app.use(express.json());
-
-  // Counter for the dashboard. Reset when the day changes.
-  let leadsToday = 0;
-  let counterDay = clock().toDateString();
 
   function currentUser(req) {
     const id = Number(req.get('x-user-id'));
@@ -35,51 +31,88 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   // Public enquiry form.
   app.post('/api/leads', async (req, res) => {
     const { name, email, phone, message, team, submission_id } = req.body ?? {};
-    if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof email !== 'string' ||
+      !email.includes('@') ||
+      typeof message !== 'string' ||
+      !message.trim() ||
+      (phone != null && typeof phone !== 'string')
+    ) {
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
 
+    if (submission_id != null && (typeof submission_id !== 'string' || !submission_id.trim())) {
+      return res.status(400).json({ error: 'Invalid submission id' });
+    }
+
+    // Claim the key before yielding to the mail provider, even across API instances.
+    const result = db
+      .prepare(
+        `
+      INSERT INTO leads (name, email, phone, message, team, submission_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(submission_id) DO NOTHING
+    `,
+      )
+      .run(
+        name.trim(),
+        email.trim(),
+        phone ?? null,
+        message.trim(),
+        leadTeam,
+        submission_id ?? null,
+        clock().toISOString(),
+      );
+
+    if (!result.changes) {
+      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submission_id);
+      return res.json(existing);
+    }
+
     await mailer.send({
-      to: email,
+      to: email.trim(),
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
-
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-    if (clock().toDateString() !== counterDay) {
-      counterDay = clock().toDateString();
-      leadsToday = 0;
-    }
-    leadsToday += 1;
 
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
   app.get('/api/stats', (req, res) => {
-    res.json({ leadsToday });
+    const { start, end } = indiaDay(clock());
+    const stats = db
+      .prepare('SELECT COUNT(*) AS leadsToday FROM leads WHERE created_at >= ? AND created_at < ?')
+      .get(start.toISOString(), end.toISOString());
+    res.json(stats);
   });
 
   app.get('/api/leads', requireUser, (req, res) => {
     const scope = leadScope(req.user);
-    const leads = db
-      .prepare(`SELECT * FROM leads WHERE ${scope.where} ORDER BY created_at DESC`)
+    const rows = db
+      .prepare(
+        `
+      SELECT leads.*, users.name AS owner_name,
+             (SELECT COUNT(*) FROM notes WHERE notes.lead_id = leads.id) AS notes_count
+      FROM leads LEFT JOIN users ON users.id = leads.owner_id
+      WHERE ${scope.where}
+      ORDER BY leads.created_at DESC
+    `,
+      )
       .all(...scope.params);
-
-    const rows = leads.map((lead) => {
-      const owner = lead.owner_id ? db.prepare('SELECT name FROM users WHERE id = ?').get(lead.owner_id) : null;
-      const { count } = db.prepare('SELECT COUNT(*) AS count FROM notes WHERE lead_id = ?').get(lead.id);
-      return { ...lead, owner_name: owner?.name ?? null, notes_count: count };
-    });
-
     res.json(rows);
   });
 
+  function visibleLead(req) {
+    const scope = leadScope(req.user);
+    return db
+      .prepare(`SELECT * FROM leads WHERE id = ? AND ${scope.where}`)
+      .get(Number(req.params.id), ...scope.params);
+  }
+
   app.get('/api/leads/:id', requireUser, (req, res) => {
-    const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(Number(req.params.id));
+    const lead = visibleLead(req);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
     const notes = db
@@ -96,7 +129,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   app.post('/api/leads/:id/notes', requireUser, (req, res) => {
     const text = req.body?.text?.trim();
     if (!text) return res.status(400).json({ error: 'Note text is required' });
-    const lead = db.prepare('SELECT id FROM leads WHERE id = ?').get(Number(req.params.id));
+    const lead = visibleLead(req);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
     const result = db
@@ -107,7 +140,8 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
 
   // Called by the scheduler every morning at 9:00 AM IST.
   app.post('/api/internal/digest', async (req, res) => {
-    res.json(await runDigest(db, mailer, clock()));
+    const { date, count } = await runDigest(db, mailer, clock());
+    res.json({ date, count });
   });
 
   return app;

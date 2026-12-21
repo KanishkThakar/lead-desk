@@ -32,7 +32,7 @@ const messages = [
 const insertLead = db.prepare(
   'INSERT INTO leads (name, email, phone, message, team, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
 );
-const insertNote = db.prepare('INSERT INTO notes (lead_id, author_id, body, created_at) VALUES (?, ?, ?, ?)');
+const insertNote = db.prepare('INSERT INTO notes (lead_id, author_id, body, content, created_at) VALUES (?, ?, ?3, ?3, ?4)');
 
 const now = Date.now();
 for (let i = 0; i < 400; i++) {
